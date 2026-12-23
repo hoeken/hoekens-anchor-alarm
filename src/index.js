@@ -774,12 +774,34 @@ export default function (app) {
 
     const resolvedZone = plugin.resolveZone(zone);
 
-    // Refuse a zone that no longer contains the boat — saving it would trip the
-    // drag alarm immediately. Skip the guard when allowZoneOutsideVessel is
+    // Refuse a zone that takes the boat out of its watch zone — saving it would
+    // trip the drag alarm immediately. A boat already outside is alarming
+    // anyway: there the zone must be free to grow or move in steps (a UI's +10
+    // button) until it holds the boat again, or the alarm can't be fixed short
+    // of raising the anchor. Skip the guard when allowZoneOutsideVessel is
     // enabled for alarm testing.
+    //
+    // Both zones are judged by the fix the alarm judges by: a glitched one
+    // never reaches checkPosition, so it neither relaxes nor trips the guard.
+    const judged =
+      (plugin.positionGlitched && plugin.glitchFilter.lastGood) ||
+      vesselPosition;
+    const insideNow = () => {
+      try {
+        return watchZoneFromConfig(existingZoneConfig).contains(
+          judged,
+          existingZoneConfig.position,
+        );
+      } catch {
+        // A saved zone that can't be built: judge the new zone alone, as
+        // before, so setZone can still replace it.
+        return true;
+      }
+    };
     if (
       !plugin.configuration.allowZoneOutsideVessel &&
-      !resolvedZone.contains(vesselPosition, anchorPosition)
+      insideNow() &&
+      !resolvedZone.contains(judged, anchorPosition)
     ) {
       throw new StateError(
         "Boat is outside the watch zone.",

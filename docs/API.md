@@ -125,7 +125,11 @@ curl -X POST http://[signalk-server]:[port]/plugins/hoekens-anchor-alarm/setZone
 
 Like `dropAnchor`, this is rejected (`403`) if the new zone (around the new
 position, when one is given) would no longer contain the boat (unless
-`allowZoneOutsideVessel` is enabled).
+`allowZoneOutsideVessel` is enabled). Unlike `dropAnchor`, this applies only
+while the boat is inside the current zone: once it is outside, the drag alarm
+already counts it as dragging, and any zone or move is accepted, so the zone can
+grow in steps until it holds the boat again. While the glitch filter is
+rejecting fixes, both zones are judged by the last fix it accepted.
 
 #### `POST /raiseAnchor`
 
