@@ -302,8 +302,8 @@ describe("setZone()", () => {
   test("refuses a zone that no longer contains the boat", () => {
     const { h, plugin } = setup();
     plugin.configuration = { zone: droppedZone(), state: "emergency" };
-    h.setSelfPath("navigation.position.value", vesselAt(ANCHOR, 90, 0));
-    assert.throws(() => plugin.setZone({ type: "circle", radius: 60 }), StateError);
+    h.setSelfPath("navigation.position.value", vesselAt(ANCHOR, 50, 0));
+    assert.throws(() => plugin.setZone({ type: "circle", radius: 40 }), StateError);
   });
 
   test("allows a zone that excludes the boat when allowZoneOutsideVessel is set", () => {
@@ -313,11 +313,58 @@ describe("setZone()", () => {
       state: "emergency",
       allowZoneOutsideVessel: true,
     };
-    h.setSelfPath("navigation.position.value", vesselAt(ANCHOR, 90, 0));
-    plugin.setZone({ type: "circle", radius: 60 });
+    h.setSelfPath("navigation.position.value", vesselAt(ANCHOR, 50, 0));
+    plugin.setZone({ type: "circle", radius: 40 });
 
-    assert.equal(JSON.parse(plugin.configuration.zone).radius, 60);
+    assert.equal(JSON.parse(plugin.configuration.zone).radius, 40);
     assert.ok(h.calls.savePluginOptions.length >= 1);
+  });
+
+  test("lets the zone grow in steps while the boat is already outside", () => {
+    const { h, plugin } = setup();
+    plugin.configuration = { zone: droppedZone(), state: "emergency" };
+    h.setSelfPath("navigation.position.value", vesselAt(ANCHOR, 100, 0));
+
+    for (const radius of [70, 80, 90, 100, 110]) {
+      plugin.setZone({ type: "circle", radius });
+      assert.equal(JSON.parse(plugin.configuration.zone).radius, radius);
+    }
+  });
+
+  test("judges a sector zone by its arc, not its radius alone", () => {
+    const { h, plugin } = setup();
+    // The boat lies 40 m south, inside the radius but outside the arc.
+    plugin.configuration = {
+      zone: droppedZone({ type: "sector", radius: 60, startAngle: 270, endAngle: 90 }),
+      state: "emergency",
+    };
+    h.setSelfPath("navigation.position.value", vesselAt(ANCHOR, 40, 180));
+    plugin.setZone({ type: "circle", radius: 30 });
+
+    assert.equal(JSON.parse(plugin.configuration.zone).radius, 30);
+  });
+
+  test("replaces a saved zone that can't be built, still guarding the new one", () => {
+    const { h, plugin } = setup();
+    plugin.configuration = {
+      zone: droppedZone({ type: "Circle" }),
+      state: "emergency",
+    };
+    h.setSelfPath("navigation.position.value", vesselAt(ANCHOR, 10, 0));
+    assert.throws(() => plugin.setZone({ type: "circle", radius: 5 }), StateError);
+
+    plugin.setZone({ type: "circle", radius: 60 });
+    assert.equal(JSON.parse(plugin.configuration.zone).type, "circle");
+  });
+
+  test("lets the anchor move while the boat is already outside", () => {
+    const { h, plugin } = setup();
+    plugin.configuration = { zone: droppedZone(), state: "emergency" };
+    h.setSelfPath("navigation.position.value", vesselAt(ANCHOR, 100, 0));
+    const moved = vesselAt(ANCHOR, 20, 0);
+    plugin.setZone({ type: "circle", radius: 60 }, moved);
+
+    assert.deepEqual(JSON.parse(plugin.configuration.zone).position, moved);
   });
 
   test("success updates the saved zone and persists", () => {
@@ -653,6 +700,21 @@ describe("glitch filter", () => {
     plugin.handlePositionUpdate(positionDelta(vesselAt(ANCHOR, 121, 0), 2));
     assert.equal(h.hasDelta("notifications.navigation.anchor"), false);
     assert.ok(h.calls.pluginError.includes("Dragging"));
+  });
+
+  test("a zone change is judged by the last good fix during a glitch", () => {
+    const { h, plugin } = watching({ glitchFilterSpeed: 5 });
+    plugin.handlePositionUpdate(positionDelta(vesselAt(ANCHOR, 40, 0), 0));
+    // 500 m in one second: rejected, and it is also what getSelfPath answers.
+    const glitch = vesselAt(ANCHOR, 500, 0);
+    plugin.handlePositionUpdate(positionDelta(glitch, 1));
+    h.setSelfPath("navigation.position.value", glitch);
+    assert.equal(plugin.positionGlitched, true);
+
+    // The boat is still 40 m out: a shrink past it is refused, a grow accepted.
+    assert.throws(() => plugin.setZone({ type: "circle", radius: 30 }), StateError);
+    plugin.setZone({ type: "circle", radius: 70 });
+    assert.equal(JSON.parse(plugin.configuration.zone).radius, 70);
   });
 
   test("glitched fixes still reset the position watchdog", () => {
